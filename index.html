@@ -1135,25 +1135,33 @@
     }
 
     function autoDetectColumns(headers, type) {
-      const findMatch = (keywords) => {
+      // Abaikan kolom deskripsi agar "Article Description" tidak tertukar dengan "Article"
+      const isDescCol = (h) => {
+        const low = h.trim().toLowerCase();
+        return low.includes('description') || low.includes('deskripsi') || low.includes('nama');
+      };
+
+      const findMatch = (keywords, excludeDesc = false) => {
+        // 1. Cari kecocokan persis (exact match) lebih dulu
         for (const kw of keywords) {
-          const found = headers.find(h => h.trim().toLowerCase() === kw);
+          const found = headers.find(h => (!excludeDesc || !isDescCol(h)) && h.trim().toLowerCase() === kw);
           if (found) return found;
         }
+        // 2. Cari kecocokan sebagian (partial match)
         for (const kw of keywords) {
-          const found = headers.find(h => h.trim().toLowerCase().includes(kw));
+          const found = headers.find(h => (!excludeDesc || !isDescCol(h)) && h.trim().toLowerCase().includes(kw));
           if (found) return found;
         }
         return '';
       };
 
-      const articleCol = findMatch(['article', 'material', 'sku', 'kode artikel', 'kode barang', 'item code', 'matnr']);
+      const articleCol = findMatch(['article', 'material', 'sku', 'kode artikel', 'kode barang', 'item code', 'matnr'], true);
       const binCol = type === 'inventory'
-        ? findMatch(['bin', 'storage bin', 'lgpla', 'lokasi', 'rak', 'location', 'sloc', 'storage location'])
+        ? findMatch(['bin', 'storage bin', 'lgpla', 'lokasi', 'rak', 'location', 'sloc', 'storage location'], false)
         : '';
       const qtyCol = type === 'inventory'
-        ? findMatch(['available stock', 'unrestricted', 'stok', 'stock', 'qty', 'quantity', 'available', 'jumlah', 'saldo', 'total stock', 'labst'])
-        : findMatch(['stok gudang pusat', 'gudang pusat', 'stok pusat', 'available stock', 'unrestricted', 'stok', 'stock', 'qty', 'quantity', 'available', 'jumlah', 'saldo', 'labst']);
+        ? findMatch(['available stock', 'unrestricted', 'stok', 'stock', 'qty', 'quantity', 'available', 'jumlah', 'saldo', 'total stock', 'labst'], false)
+        : findMatch(['stok gudang pusat', 'gudang pusat', 'stok pusat', 'available stock', 'unrestricted', 'stok', 'stock', 'qty', 'quantity', 'available', 'jumlah', 'saldo', 'labst'], false);
 
       return { articleCol, binCol, qtyCol };
     }
@@ -1255,10 +1263,18 @@
       currentPage = 1;
       applyFiltersAndRender();
 
+      // Jika Master sudah ada namun 0 SKU yang cocok, buka modal pemetaan kolom agar user bisa cek kolom yang terpilih
+      if (masterArticles.length > 0 && document.getElementById('kpi-available-count').textContent === '0' && uniqueCount > 0) {
+        showToast('0 SKU cocok dengan Master! Silakan pastikan kolom Article, Bin, dan Available stock sudah sesuai.', 'warning');
+        const headers = Object.keys(rows[0] || {});
+        openMappingModal('inventory', rows, headers, { articleCol, binCol, qtyCol });
+        return;
+      }
+
       if (masterArticles.length === 0) {
         showToast(`Inventory (${uniqueCount.toLocaleString('id-ID')} SKU) tersimpan! Upload Master Artikel di Kartu 1 untuk melihat perintah Repeat Order.`, 'warning');
       } else {
-        showToast(`Compare selesai: ${uniqueCount.toLocaleString('id-ID')} SKU ada di store, sisanya ditandai REPEAT ORDER!`, 'success');
+        showToast(`Compare selesai: ${uniqueCount.toLocaleString('id-ID')} SKU di ${distinctBins.size} Bin berhasil dicocokkan!`, 'success');
       }
     }
 
