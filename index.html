@@ -746,30 +746,7 @@
       applyFiltersAndRender();
     }
 
-    function animateCounter(elementId, startVal, endVal, duration = 650) {
-      const el = document.getElementById(elementId);
-      if (!el) return;
-      if (startVal === endVal) {
-        el.textContent = endVal.toLocaleString('id-ID');
-        return;
-      }
-      const startTime = performance.now();
-      function update(now) {
-        const elapsed = now - startTime;
-        const progress = Math.min(elapsed / duration, 1);
-        const easeOut = 1 - Math.pow(1 - progress, 3);
-        const current = Math.round(startVal + (endVal - startVal) * easeOut);
-        el.textContent = current.toLocaleString('id-ID');
-        if (progress < 1) {
-          requestAnimationFrame(update);
-        } else {
-          el.textContent = endVal.toLocaleString('id-ID');
-        }
-      }
-      requestAnimationFrame(update);
-    }
-
-    // Normalisasi SKU yang super tangguh: menangani angka desimal Excel (.0), spasi, notasi ilmiah, dan leading zero
+    // Normalisasi SKU yang super tangguh: menangani angka desimal Excel (.0), spasi, strip (-), notasi ilmiah, dan leading zero
     function normalizeSKU(val) {
       if (val === null || val === undefined) return '';
       let str = String(val).trim().toUpperCase();
@@ -783,7 +760,30 @@
         const num = Number(str);
         if (!isNaN(num)) str = num.toFixed(0);
       }
-      return str.replace(/\s+/g, '');
+      // Hilangkan spasi dan tanda strip (-) agar selalu seragam antar sistem
+      return str.replace(/[\s\-]+/g, '');
+    }
+
+    // Pemindai Sheet Cerdas: otomatis menemukan baris header yang sebenarnya (meskipun ada judul laporan di baris 1-10)
+    function parseSheetSmartly(sheet) {
+      const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      if (!matrix || matrix.length === 0) return [];
+
+      const headerKeywords = ['article', 'material', 'sku', 'kode artikel', 'kode barang', 'matnr', 'item code'];
+      let headerRowIdx = 0;
+
+      for (let r = 0; r < Math.min(matrix.length, 15); r++) {
+        const rowCells = matrix[r].map(c => String(c || '').trim().toLowerCase());
+        const hasArticleHeader = rowCells.some(cell =>
+          headerKeywords.some(kw => cell === kw || cell.includes(kw))
+        );
+        if (hasArticleHeader) {
+          headerRowIdx = r;
+          break;
+        }
+      }
+
+      return XLSX.utils.sheet_to_json(sheet, { range: headerRowIdx, defval: '' });
     }
 
     // Variasi kunci pencarian tanpa nol di depan (jika SAP membuang leading zero)
@@ -960,7 +960,7 @@
 
             sheetsToRead.forEach(sheetName => {
               const sheet = workbook.Sheets[sheetName];
-              const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+              const rows = parseSheetSmartly(sheet);
               const sourceLabel = sheetName.toUpperCase().includes('OTL') ? 'OTL' : (sheetName.toUpperCase().includes('EIGE') ? 'EIGE' : sheetName);
 
               for (let i = 0; i < rows.length; i++) {
@@ -1088,8 +1088,21 @@
           try {
             const data = new Uint8Array(e.target.result);
             const workbook = XLSX.read(data, { type: 'array' });
-            const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-            const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+            // Cari sheet pertama yang memiliki data & kolom Article/Material
+            let rows = [];
+            for (const sName of workbook.SheetNames) {
+              const candidateRows = parseSheetSmartly(workbook.Sheets[sName]);
+              if (candidateRows && candidateRows.length > 0) {
+                const candidateHeaders = Object.keys(candidateRows[0]);
+                const check = autoDetectColumns(candidateHeaders, type);
+                if (check.articleCol) {
+                  rows = candidateRows;
+                  break;
+                }
+                if (rows.length === 0) rows = candidateRows;
+              }
+            }
 
             if (!rows || rows.length === 0) {
               hideLoading();
